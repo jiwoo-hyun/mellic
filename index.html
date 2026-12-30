@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MELLIC 랜딩</title>
+<meta name="claude:search" content="졸업전시 브랜드 MELLIC의 인터랙티브 랜딩 페이지. 주황 화면의 복셀을 클릭해 시작하고, 스크롤로 기억과 맛을 다룬 장면을 한 칸씩 넘긴다. 영상과 3D 큐브, 복셀 그래픽이 이어지고 마지막에 Brand Story와 Visual Guide 메뉴가 나온다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500&family=Noto+Sans+KR:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE: 조용한 대기 → 클릭 한 번으로 열리는 이야기
+IDEA: 정면에서 보면 평면 네모인 three.js 큐브, 이후 스크롤이 재생바
+PICTURE: 중앙 큐브 → 그리드 → 오렌지 칸 + 나레이션
+COLOUR: #35250D / #FFFFF6 / #C4B303 / #F94D21
+LAYOUT: 고정 무대(fixed) + 스크롤 길이만 만드는 spacer
+*/
+:root{--dark:#1E1505;--bg:#35250D;--cream:#FFFFF6;--yellow:#C4B303;--orange:#F94D21;--ink:#1E1508}
+html,body{margin:0;background:var(--bg)}
+html.lock,html.lock body{overflow:hidden;height:100%}
+canvas{display:block;position:fixed;inset:0;width:100%;height:100%;z-index:0}
+.stage{position:fixed;inset:0;z-index:2;pointer-events:none;visibility:hidden;overflow:hidden}
+.done .stage{visibility:visible}
+#grid{position:absolute;inset:0;width:100%;height:100%}
+#grid line{stroke:var(--ink);stroke-width:1;shape-rendering:crispEdges}
+.cell{position:absolute;opacity:0}
+.cell .side{display:none}
+.cell .side{position:absolute;inset:0;background:var(--cube-side,#F27139);border-radius:inherit;opacity:0}
+.cell .s-back{transform:translateZ(calc(-1 * var(--d)))}
+.cell .s-right{transform-origin:100% 50%;transform:rotateY(-90deg)}
+.cell .s-left{transform-origin:0 50%;transform:rotateY(90deg)}
+.cell .s-top{transform-origin:50% 0;transform:rotateX(-90deg)}
+.cell .s-bottom{transform-origin:50% 100%;transform:rotateX(90deg)}
+.cell .vig{position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;opacity:0}
+.cell .shade{position:absolute;inset:0;background:var(--dark,#1E1505);border-radius:inherit;opacity:0;pointer-events:none}
+.blocks{position:absolute;inset:0;pointer-events:none;z-index:0}
+.cell{z-index:1}
+.hex{z-index:1}
+.blk{position:absolute;left:0;top:0;visibility:hidden;border-radius:11%;background:#35250D center/cover no-repeat;box-shadow:0 0 0 1px rgba(255,255,246,.25) inset}
+.vox{position:absolute;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;transform-style:preserve-3d;z-index:1}
+.vox .slab{position:absolute;left:0;top:0;transform-style:preserve-3d}
+.vox .vf{position:absolute;left:0;top:0;width:100%;height:100%;backface-visibility:hidden;-webkit-backface-visibility:hidden;background:#ECE8DC center/cover no-repeat;overflow:hidden}
+.vox .vf.top,.vox .vf.bot,.vox .vf.left,.vox .vf.right{backface-visibility:visible;-webkit-backface-visibility:visible}
+.vox .vf canvas{position:absolute;inset:0;width:100%;height:100%}
+.vox .vf i{position:absolute;inset:0;opacity:0}
+/* ══ Image compare ════════════════════════════════════════
+   (Bencho "Image compare", MIT — bencho.dev/licence. React 원본을 이 페이지용 순수 JS로 옮김: src/main.js 'Image compare')
+   Bencho 토큰은 이 프로젝트에서 같은 역할을 하는 값으로 이어줌 — 바깥으로 새지 않게 .cmp 안에서만 정의:
+     --fill-on / --ink → 멜릭 진한 잉크(--ink), --fill-slab / --card → 크림(--cream),
+     --signal → 멜릭 노랑(--yellow), --font-ui → 나레이션과 같은 Figtree */
+.cmp {
+  --fill-on: var(--ink);
+  --fill-slab: var(--cream);
+  --card: var(--cream);
+  --signal: var(--yellow);
+  --font-ui: Figtree, "Noto Sans KR", system-ui, sans-serif;
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  overflow: hidden;
+  touch-action: none;
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+  z-index: 3;
+  background: var(--fill-on, var(--ink));}
+
+.cmp.on { pointer-events: auto; }
+
+.cmp:focus-visible { box-shadow: 0 0 0 2px var(--signal, #2231dd); }
+
+.cmp-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  -webkit-user-drag: none;}
+
+.cmp-before .cmp-img.show { opacity: 1; }
+
+/* no drift now: two separate photographs have to stay exactly in
+   register, or the x-ray stops lining up with the picture */
+.cmp-before { position: absolute; inset: 0; }
+
+/* a side made of anything, not a photograph (Bento's slop tile) */
+.cmp-layer { position: absolute; inset: 0; overflow: hidden; }
+/* 멜릭: After = 단면 그래픽 (앞 장면 네모와 같은 그림) */
+.cmp-after { background: #35250D center / 100% 100% no-repeat; }
+
+/* ── 멜릭 15.x: 가장자리 글라스 (가운데 선명, 바깥만 흐림 + 패턴 색감) ── */
+.cmp-glass { position: absolute; inset: 0; pointer-events: none;
+  -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, transparent 40%, rgba(0,0,0,.35) 58%, rgba(0,0,0,.82) 80%, #000 100%);
+          mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, transparent 40%, rgba(0,0,0,.35) 58%, rgba(0,0,0,.82) 80%, #000 100%); }
+.cmp-blur { transform: scale(1.12); }
+.cmp-tint { position: absolute; inset: 0; background: center / 100% 100% no-repeat; mix-blend-mode: color; }
+.cmp-glow { mix-blend-mode: screen; opacity: .55; }
+.cmp-lift { position: absolute; inset: 0; background: rgba(255,255,245,.16); mix-blend-mode: screen; }
+.cmp-dark { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
+/* 유리 테두리: 안쪽 흰 빛 두 겹 + 얇은 흰 선 (피그마 15.2 inner shadow) */
+.cmp-rim { position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 0 60px rgba(255,255,255,.45), inset 0 2px 6px rgba(255,255,255,.6); border: 2px solid rgba(255,255,255,.35); }
+/* 피그마 15.4 내용 */
+.mem { position: absolute; inset: 0; pointer-events: none; color: #fff; }
+.mem-cap { position: absolute; left: 0; right: 0; margin: 0; text-align: center; font-weight: 500; letter-spacing: -0.01em;
+  font-family: "Pretendard Variable", Pretendard, "Noto Sans KR", system-ui, sans-serif; text-shadow: 0 2px 24px rgba(0,0,0,.35); opacity: 0; }
+.mem-icon { position: absolute; left: 0; top: 0; overflow: visible; opacity: 0; }
+.mem-icon path { fill: none; stroke: #fff; stroke-linejoin: round; stroke-linecap: round; }
+.mem-pill .pk, .mem-pill .pe { position: absolute; left: 50%; top: 50%; white-space: nowrap; line-height: 1; }
+.mem-pill .pe { letter-spacing: 0.005em; opacity: 0; }
+.mem-pill { position: absolute; left: 50%; overflow: hidden; box-sizing: border-box; white-space: nowrap; border: 1.5px solid rgba(255,255,255,.95); border-radius: 999px; font-weight: 500;
+  font-family: "Pretendard Variable", Pretendard, "Noto Sans KR", system-ui, sans-serif; text-shadow: 0 2px 20px rgba(0,0,0,.3); opacity: 0; }
+
+.cmp-tag {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(23, 24, 26, 0.36);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  color: #fff;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  pointer-events: none;
+  letter-spacing: 0em;}
+
+.cmp-tag.cmp-right { left: auto; right: 12px; }
+
+/* a label the line has reached is gone: a quick cut, not a fade along the drag */
+.cmp-tag { transition: opacity 120ms ease; }
+
+.cmp-tag[data-off] { opacity: 0; }
+
+/* the line is drawn, so it can bend: a 2px white curve with a
+   soft glow, over the whole block */
+.cmp-line {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.5));}
+
+.cmp-line path { fill: none; stroke: #fff; stroke-width: 2; }
+
+.cmp-grip { position: absolute; top: 0; bottom: 0; width: 0; pointer-events: none; }
+
+.cmp-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: clamp(36px, 3.4vw, 64px);   /* 멜릭: 화면 가득 확대되니 손잡이도 조금 크게 */
+  height: clamp(36px, 3.4vw, 64px);
+  translate: -50% -50%;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--fill-slab, var(--card));
+  color: var(--fill-on, var(--ink));
+  box-shadow: 0 2px 12px rgba(23, 24, 26, 0.25);
+  transition: scale 220ms cubic-bezier(0.24, 1.34, 0.38, 1);}
+
+.cmp:hover .cmp-knob { scale: 1.08; }
+
+.cmp[data-held] .cmp-knob { scale: 0.9; }
+.hex{position:absolute;visibility:hidden;pointer-events:none;background:var(--yellow)}
+.bgv{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:1;opacity:0;pointer-events:none}
+.cell .fill{position:absolute;inset:0;background:var(--orange);border-radius:inherit}
+.cell .photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;opacity:0}
+.cell .halo{position:absolute;inset:-18%;width:136%;height:136%;object-fit:cover;filter:blur(30px) saturate(.9);opacity:0;-webkit-mask-image:radial-gradient(closest-side,#000 55%,transparent);mask-image:radial-gradient(closest-side,#000 55%,transparent)}
+
+/* 10 바다: 네모는 선명하게, 바깥으로 멜릭 팔레트가 색 번짐으로 (참고: 빛나는 테두리 · 무지개 그림자) */
+.cell .pglow{position:absolute;inset:0;pointer-events:none;opacity:0;visibility:hidden}
+.cell .pglow i{position:absolute;border-radius:inherit}
+.cell .pglow .pg-soft{inset:-9%;opacity:1}
+.cell .pglow .pg-rim{inset:-.9%}
+/* 12 맛: 먹는 순간 사진 바깥으로 팔레트 색이 불꽃처럼 일렁이며 번짐 */
+canvas.bleed{position:fixed;inset:0;width:100%;height:100%;z-index:4;pointer-events:none;visibility:hidden;mix-blend-mode:screen}   /* 12 → 13: 빛이 세게 터져 화면이 하얗게 날아감 (사진·문장 위, 빛처럼 더해짐) */
+.f13 .ln{display:block}   /* 12/10: 13 문장은 두 줄 모두 타자로 찍힘 (예전: 아래에서 위로 올라옴) */
+.nar .face.f13{left:-3vw}   /* 12/10: 13 문장만 살짝 왼쪽으로 */
+canvas.print3d{position:fixed;inset:0;width:100%;height:100%;z-index:2;pointer-events:none;visibility:hidden}   /* 13: 3D 프린터 */
+canvas.flame{position:fixed;inset:0;width:100%;height:100%;z-index:1;pointer-events:none;opacity:0;visibility:hidden;filter:saturate(1.2)}
+/* 10·11: 피그마 '10 · 수정안' 번짐을 그대로 뽑은 그림 (사진 638 기준 사방 260 여백) */
+.cell .pglow-img{position:absolute;left:-40.752%;top:-40.752%;width:181.505%;height:181.505%;max-width:none;pointer-events:none;opacity:0;visibility:hidden}
+/* 12 맛: 피그마 '12 · 수정안 v2' 링(크림·살구·레드)을 그대로 뽑은 그림 (사진 560 기준 사방 400 여백). 13으로 넘어갈 때 커지며 화면을 크림 색면으로 채움 */
+.cell .pglow12{position:absolute;left:-71.4286%;top:-71.4286%;width:242.857%;height:242.857%;max-width:none;pointer-events:none;opacity:0;visibility:hidden;transform-origin:50% 50%}
+.cell .glow{position:absolute;inset:0;border-radius:inherit;opacity:0}
+/* 나레이션 = 글자 큐브. 면이 아래에서 위로 굴러가며 다음 문장이 나옴 */
+.nar{--h:6em;position:absolute;margin:0;width:44vw;height:var(--h);font:400 clamp(14px,1.25vw,26px)/1.45 Figtree,"Noto Sans KR",system-ui,sans-serif;
+  perspective:1100px;perspective-origin:30% -120%;transform:translate(120vw,-50%)}
+.nar .cube3{position:absolute;inset:0;transform-style:preserve-3d;transform:translateZ(calc(var(--h) / -2)) rotateX(0deg)}
+.nar .face{position:absolute;left:0;top:0;right:auto;height:var(--h);margin:0;display:flex;align-items:center;white-space:nowrap;
+  backface-visibility:hidden;-webkit-backface-visibility:hidden;color:var(--ink)}
+.nar .face span{display:block}
+.head{position:absolute;top:0;left:0;right:0;height:120px}
+#head{display:none !important}   /* v2: 상단 점·선·HOW WE START 전부 뺌 (피드백 #sk7e) */
+/* 타자기 글자 */
+i.c{font-style:normal;position:relative;visibility:hidden}
+i.c.on{visibility:visible}
+/* 14.1: 그래픽 큐브 양옆으로 나뉜 문장 (왼쪽부터 써짐) */
+.split{position:fixed;inset:0;pointer-events:none;visibility:hidden;z-index:5}
+.split p{position:absolute;margin:0;white-space:nowrap;transform:translateY(-50%);color:var(--cream);font-weight:400;line-height:1.4;
+  font-family:"Pretendard Variable",Pretendard,Figtree,"Noto Sans KR",system-ui,sans-serif}
+.head .dot{position:absolute;width:clamp(8px,.8vw,14px);aspect-ratio:1;border-radius:50%;background:var(--bg);transform:translate(-50%,-50%) scale(0)}
+.head .rule{position:absolute;height:1px;background:var(--bg);transform-origin:left;transform:scaleX(0)}
+.head .label{position:absolute;margin:0;transform:translateX(-50%);color:var(--bg);opacity:0;font:400 clamp(11px,.72vw,15px)/1 Figtree,"Noto Sans KR",system-ui,sans-serif;letter-spacing:.01em;white-space:nowrap}
+#spacer{height:0}
+.hint{position:fixed;left:16px;bottom:14px;z-index:2;margin:0;font:12px/1.4 system-ui,sans-serif;color:rgba(255,255,246,.28);pointer-events:none;user-select:none}
+.done .hint{color:rgba(150,140,110,.5)}
+.tuneBtn{position:fixed;right:14px;bottom:12px;z-index:3;font:500 12px/1 system-ui,sans-serif;padding:8px 12px;border-radius:999px;border:1px solid rgba(255,255,246,.25);background:rgba(20,14,5,.55);color:#FFFFF6;cursor:pointer;backdrop-filter:blur(6px)}
+.tune{position:fixed;right:14px;bottom:52px;z-index:3;width:min(300px,calc(100vw - 28px));padding:14px 14px 10px;border-radius:14px;background:rgba(20,14,5,.88);color:#FFFFF6;font:13px/1.4 system-ui,sans-serif;backdrop-filter:blur(10px);box-shadow:0 10px 40px rgba(0,0,0,.35)}
+.tune[hidden]{display:none}
+.tune{max-height:calc(100vh - 70px);overflow-y:auto}
+.tune header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.tune header button{background:none;border:0;color:inherit;font-size:20px;line-height:1;cursor:pointer;width:28px;height:28px}
+.tune .row{display:grid;grid-template-columns:1fr auto;gap:2px 8px;margin:10px 0}
+.tune .row label{opacity:.85}
+.tune .row output{font-variant-numeric:tabular-nums;opacity:.85}
+.tune .row input[type=range]{grid-column:1/-1;width:100%;accent-color:#C4B303}
+.tune .row small{grid-column:1/-1;opacity:.5;font-size:11px}
+.tune .marks{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;font-size:11px;opacity:.75}
+.tune .rec{background:none;border:1px solid rgba(196,179,3,.5);color:#C4B303;border-radius:999px;padding:2px 8px;font:inherit;font-size:11px;cursor:pointer}
+.tune .rec.on{background:#C4B303;color:#1a1606}
+.tune .chk{display:flex;align-items:center;gap:8px;margin:10px 0}
+.tune .chk input{width:16px;height:16px;accent-color:#C4B303}
+.tune footer{display:flex;gap:6px;margin-top:12px}
+.tune footer button{flex:1;padding:8px 0;border-radius:8px;border:1px solid rgba(255,255,246,.2);background:rgba(255,255,246,.06);color:inherit;font:inherit;cursor:pointer}
+.tune .tmsg{margin:6px 0 0;min-height:1em;font-size:11px;opacity:.6}
+
+/* v2 · 15: 회전하는 둥근 큐브 + 짝 배경(위로 슬라이드) · 16: 로고 등장 */
+.sp-bg{position:absolute;inset:0;z-index:0;visibility:hidden;overflow:hidden}
+.sp-strip{position:absolute;left:0;top:0;width:100%;will-change:transform;background-repeat:no-repeat;background-size:100% 100%}
+.sp-grain{position:absolute;inset:-50%;opacity:.22;mix-blend-mode:overlay;pointer-events:none;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1.6 -.3'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)'/%3E%3C/svg%3E")}
+.sp-top{position:absolute;inset:0;z-index:4;visibility:hidden;pointer-events:none}
+.sp-top canvas{position:absolute;inset:0;width:100%;height:100%;z-index:1}
+.sp-glow{position:absolute;left:0;top:0;border-radius:50%;z-index:0;
+  background:radial-gradient(closest-side,rgba(255,250,232,.45),rgba(255,250,232,.18) 55%,rgba(255,250,232,0));transform:translate(-50%,-50%)}
+.sp-head{position:absolute;left:0;right:0;top:0;z-index:2;opacity:0;color:#1E1508}
+.sp-head .sp-line{position:absolute;left:0;right:0;height:1px;background:rgba(30,21,8,.35)}
+.sp-head .sp-dot{position:absolute;left:50%;border-radius:50%;background:#1E1508;transform:translate(-50%,-50%)}
+.sp-head p{position:absolute;left:0;right:0;margin:0;text-align:center;font:400 1em/1.4 Figtree,"Noto Sans KR",system-ui,sans-serif}
+.sp-logo{position:absolute;left:50%;top:50%;z-index:2;transform:translate(-50%,-50%)}
+.sp-txt{position:absolute;left:0;right:0;top:50%;z-index:3;color:#35250D}
+.sp-txt .logo-inl{display:inline-block}
+.sp-txt .logo-inl svg{display:inline-block;width:auto;height:.95em;vertical-align:-.11em;margin-right:.16em}
+.sp-txt p{position:absolute;left:0;right:0;top:0;margin:0;transform:translateY(-50%);text-align:center;white-space:nowrap;
+  font:500 1em/1.3 "Pretendard Variable",Pretendard,"Noto Sans KR",system-ui,sans-serif;letter-spacing:-.02em}
+.sp-logo svg{display:block;width:100%;height:auto;overflow:hidden}
+
+/* 인트로 'Click the square' 안내 (피그마 1 수정안) — 깜빡임, 클릭하면 사라짐 */
+.menu{position:fixed;inset:0;z-index:6;background:#F94D21;opacity:0;visibility:hidden;pointer-events:none;touch-action:none;user-select:none;-webkit-user-select:none}
+.menu.on{pointer-events:auto}.menu.hot{cursor:pointer}
+.menu canvas{position:absolute;inset:0;width:100%;height:100%;z-index:0}
+.menu-q{position:absolute;left:0;right:0;bottom:11%;margin:0;text-align:center;font:500 15px/1.4 Pretendard,system-ui,sans-serif;letter-spacing:.02em;color:rgba(205,234,249,.55)}
+.menu-lab{position:absolute;left:0;top:0;z-index:1;display:flex;flex-direction:column;align-items:center;gap:6px;transform:translate(-50%,-100%);text-decoration:none;white-space:nowrap;color:#CDEAF9;transition:opacity .25s,color .25s}
+.menu-lab b{font:500 clamp(20px,1.8vw,34px)/1 Pretendard,system-ui,sans-serif;letter-spacing:-.01em}
+.menu-lab span{font:400 clamp(12px,.95vw,15px)/1 Pretendard,system-ui,sans-serif;letter-spacing:.01em;opacity:.55}
+.menu-lab{flex-direction:row;align-items:baseline;gap:.32em}   /* 12/9: 큐브 아래 영어 이름 + 올리면 화살표 */
+.menu-lab .arr{font:500 clamp(20px,1.8vw,34px)/1 Pretendard,system-ui,sans-serif;font-style:normal;opacity:0;transform:translateX(-.35em);transition:opacity .25s,transform .25s}
+.menu-lab.hot .arr{opacity:1;transform:none}
+.menu-lab.dim{opacity:.35}.menu-lab.hot{color:#FFFBE6}.menu-lab.hot span{opacity:.9}
+.menu-hint{position:absolute;left:0;right:0;bottom:7%;margin:0;text-align:center;font:400 12px/1.4 system-ui,sans-serif;color:rgba(255,255,246,.32)}
+/* 10·11·12: 필름 그레인 (참고: 화면 전체에 자글자글한 질감) */
+.grain{position:fixed;inset:-20%;z-index:5;pointer-events:none;opacity:0;visibility:hidden;background:url(assets/img/grain.png) repeat;background-size:256px 256px;mix-blend-mode:overlay}
+.noise-ctl{position:fixed;right:16px;bottom:60px;z-index:60;font:500 12px/1.3 Pretendard,system-ui,sans-serif;color:#FFFBE6;display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.noise-ctl button{all:unset;cursor:pointer;padding:6px 10px;border-radius:999px;background:rgba(0,0,0,.55);border:1px solid rgba(255,251,230,.25)}
+.noise-ctl label,.noise-ctl small,.noise-ctl .nz-full{display:none}
+.noise-ctl.open .nz-full{display:block}
+.grain.grain-full{mix-blend-mode:screen;background-image:url(assets/img/grain-full.png)}   /* 어두운 배경에도 알갱이가 보이게 (화면 전체) */
+.noise-ctl.open label{display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:12px;background:rgba(0,0,0,.6)}
+.noise-ctl.open small{display:block;opacity:.6}
+.noise-ctl input{width:160px}.noise-ctl output{min-width:32px;text-align:right}
+.click-hint{position:fixed;left:50%;top:60%;z-index:2;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;
+  color:#FFFFF6;pointer-events:none;user-select:none;font:500 18px/1 Figtree,"Noto Sans KR",system-ui,sans-serif;letter-spacing:.04em;white-space:nowrap;transition:opacity .35s ease}
+.click-hint i{display:block;width:max(1px,.067em);height:1.13em;background:currentColor;opacity:.6}
+.click-hint span{display:block}
+.click-hint i,.click-hint span{animation:hintBlink 1.6s ease-in-out infinite}
+.click-hint.gone{opacity:0}
+@keyframes hintBlink{0%,100%{opacity:.75}50%{opacity:.12}}
+/* SCROLL 표지 (멈춘 장면에서 화면 가운데 아래) */
+.scroll-hint{position:fixed;left:50%;bottom:clamp(28px,4.5vh,56px);z-index:2;transform:translate(-50%,8px);display:flex;flex-direction:column;align-items:center;gap:10px;
+  color:#FFFFF6;pointer-events:none;user-select:none;opacity:0;transition:opacity .6s ease,transform .6s ease,color .4s ease}
+.scroll-hint.on{opacity:1;transform:translate(-50%,0)}
+.scroll-hint i,.scroll-hint span{animation:shBlink 2.6s ease-in-out infinite}   /* 깜빡깜빡: 켜진 시간을 길게, 잠깐 꺼짐 */
+@keyframes shBlink{0%,62%{opacity:1}81%{opacity:.12}100%{opacity:1}}
+.scroll-hint i{display:block;width:34px;height:54px;border:2.25px solid currentColor;border-radius:18px;position:relative;box-sizing:border-box}
+.scroll-hint i::after{content:"";position:absolute;left:50%;top:11px;width:5px;height:10px;margin-left:-2.5px;border-radius:2px;background:currentColor}
+.scroll-hint span{font:500 26px/1 Figtree,"Noto Sans KR",system-ui,sans-serif;letter-spacing:.04em;text-indent:.04em}
+@keyframes shWheel{0%{transform:translateY(0);opacity:0}20%{opacity:1}70%{transform:translateY(9px);opacity:0}100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.scroll-hint i,.scroll-hint span{animation:none}}
+</style>
+</head>
+<body>
+<video class="bgv" id="bgv" src="assets/video/bg-gradient.mp4" poster="assets/img/bg-gradient-poster.jpg" muted autoplay loop playsinline preload="auto" aria-hidden="true"></video>
+<canvas class="flame" id="flame" aria-hidden="true"></canvas>
+<canvas class="bleed" id="bleedCv" aria-hidden="true"></canvas>
+<canvas class="print3d" id="printCv" aria-hidden="true"></canvas>
+<video class="bgv" id="bgv2" src="assets/video/bg-ivory.mp4" poster="assets/img/bg-ivory-poster.jpg" muted playsinline preload="auto" aria-hidden="true" style="z-index:1"></video>
+<div class="stage" aria-hidden="false">
+  <svg id="grid"></svg>
+  <div class="blocks" id="blocks"><span class="blk" style="background-image:url(assets/img/blocks/b1.jpg)"></span><span class="blk" style="background-image:url(assets/img/blocks/b2.jpg)"></span><span class="blk" style="background-image:url(assets/img/blocks/b3.jpg)"></span><span class="blk" style="background-image:url(assets/img/blocks/b4.jpg)"></span><span class="blk" style="background-image:url(assets/img/blocks/b5.jpg)"></span><span class="blk" style="background-image:url(assets/img/blocks/n1.jpg)"></span><span class="blk" style="background-image:url(assets/img/blocks/n2.jpg)"></span><span class="blk" style="background-image:url(assets/img/blocks/b8.jpg)"></span><span class="blk" style="background-image:url(assets/img/blocks/b9.jpg)"></span><span class="blk" style="background-image:url(assets/img/blocks/b10.jpg)"></span><span class="blk" style="background-image:url(assets/img/blocks/n3.jpg)"></span><span class="blk" style="background-image:url(assets/img/blocks/n4.jpg)"></span><span class="blk" style="background-image:url(assets/img/blocks/b13.jpg)"></span><span class="blk" style="background-image:url(assets/img/blocks/b14.jpg)"></span><span class="blk" style="background-image:url(assets/img/blocks/b15.jpg)"></span></div>
+  <div class="cell" id="cell">
+    <span class="pglow" id="pglow"><i class="pg-soft"></i><i class="pg-rim"></i></span>
+    <img class="pglow-img" id="pglowImg" src="assets/img/glow-10.png" alt="" aria-hidden="true">
+    <img class="pglow-img" id="pglowImg2" src="assets/img/glow-10.png" alt="" aria-hidden="true">
+    <img class="pglow12" id="pglow12" src="assets/img/glow-12.png" alt="" aria-hidden="true">
+    <span class="glow" id="glow"></span>
+    <span class="side s-back"></span><span class="side s-top"></span><span class="side s-bottom"></span><span class="side s-left"></span><span class="side s-right"></span>
+    <span class="fill"></span>
+    <video class="photo" src="assets/video/memory-beach-v2.mp4" poster="assets/img/memory-beach-v2-poster.jpg" muted loop playsinline preload="auto" aria-label="노을 진 바다로 뛰어드는 친구들"></video>
+    <video class="photo" src="assets/video/memory-write.mp4" poster="assets/img/memory-write-poster.jpg" muted loop playsinline preload="auto" aria-label="펜으로 글을 쓰는 손"></video>
+    <video class="photo" src="assets/video/memory-taste.mp4" poster="assets/img/memory-taste-poster.jpg" muted loop playsinline preload="auto" style="object-position:50% 22%" aria-label="숟가락으로 음식을 맛보는 모습"></video>
+    <video class="photo" src="assets/video/memory-print.mp4" poster="assets/img/memory-print-poster.jpg" muted loop playsinline preload="auto" aria-label="짤주머니로 반죽을 결대로 짜내는 4D 푸드 프린팅"></video>
+    <span class="vig" id="vig"></span>
+    <span class="shade" id="shade"></span>
+  </div>
+  <div class="hex" id="hex"></div>
+  <div class="sp-bg" id="spBg"><div class="sp-strip" id="spStrip"></div><i class="sp-grain"></i></div>
+  <div class="vox" id="vox"></div>
+  <div class="sp-top" id="spTop"><i class="sp-glow" id="spGlow"></i><canvas id="spCv"></canvas>
+    <div class="sp-head" id="spHead"><i class="sp-line"></i><i class="sp-dot"></i><p>Who we are</p></div>
+    <div class="sp-logo" id="spLogo"></div>
+    <div class="sp-txt" id="spTxt"><p id="spT1">멜릭은 내 감정과 기억을 소중히 기록하고 디저트를 통해</p><p id="spT2">다시 기억을 떠올릴 수 있는 디저트 브랜드입니다.</p></div></div>
+  <!-- 장면8 (피그마 15): 가운데 네모가 Before(실사) / After(멜릭 그래픽) 비교로 바뀜. 선을 끌어서 비교 가능 -->
+  <!-- 장면8~10 (피그마 15.1~15.4): 14.5의 패턴 네모가 둥근 화면으로 커지고, 선을 밀면 기억 사진이 드러남 -->
+  <div class="cmp" id="cmp" role="slider" tabindex="0" aria-label="기억 사진 / 멜릭 패턴 비교" aria-valuemin="0" aria-valuemax="100">
+    <div class="cmp-layer cmp-after" id="cmpAfter" style="background-image:url(assets/img/section_layered_42055.png)"></div>
+    <div class="cmp-before" id="cmpBefore">
+      <img class="cmp-img" id="memPhoto" src="assets/img/memory/street.jpg" alt="" draggable="false">
+      <!-- 가운데는 원본 그대로, 가장자리만 흐림 + 패턴 색감 (피그마 15.2 edge glass) -->
+      <div class="cmp-glass" id="cmpGlass">
+        <img class="cmp-img cmp-blur" id="memBlur" src="assets/img/memory/street.jpg" alt="" draggable="false">
+        <div class="cmp-tint" style="background-image:url(assets/img/section_layered_42055.png)"></div>
+        <div class="cmp-tint cmp-glow" style="background-image:url(assets/img/section_layered_42055.png)"></div>
+        <div class="cmp-lift"></div>
+      </div>
+      <div class="cmp-dark" id="cmpDark"></div>
+    </div>
+    <div class="cmp-rim" id="cmpRim"></div>
+    <!-- 피그마 15.4: 한 줄 기억 · 3D로 도는 구조 · 구조 이름 -->
+    <div class="mem" id="mem">
+      <p class="mem-cap" id="memCap">첫눈 오던 밤, 집으로 가던 골목</p>
+      <svg class="mem-icon" id="memIcon" aria-hidden="true"><path/></svg>
+      <span class="mem-pill" id="memPill"><span class="pk" id="memPillKo">시간 순서대로 쌓인 기억</span><span class="pe" id="memPillEn">Layered</span></span>
+    </div>
+    <!-- 기억별 사진·패턴 원본 (화면엔 안 보임, 장면이 바뀔 때 여기서 가져다 씀) -->
+    <div hidden id="memSrc">
+      <img data-photo="0" src="assets/img/memory/street.jpg" alt=""><i data-pat="0" style="background-image:url(assets/img/section_layered_42055.png)"></i>
+      <img data-photo="1" src="assets/img/memory/sparkler.jpg" alt=""><i data-pat="1" style="background-image:url(assets/img/memory/embedded_fill.jpg)"></i>
+      <img data-photo="2" src="assets/img/memory/marry.jpg" alt=""><i data-pat="2" style="background-image:url(assets/img/memory/core_circle.jpg)"></i>
+    </div>
+    <svg class="cmp-line" id="cmpLine" aria-hidden="true"><path/></svg>
+    <span class="cmp-grip" id="cmpGrip"><span class="cmp-knob"><svg width="22" height="14" viewBox="0 0 16 10" aria-hidden="true"><path d="M5 1 1 5l4 4M11 1l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span></span>
+  </div>
+  <div class="head" id="head">
+    <span class="dot" id="dot"></span>
+    <span class="rule" id="rule"></span>
+    <p class="label" id="label">HOW WE START</p>
+  </div>
+  <div class="split" id="split"><p id="splitL">멜릭은 내 감정과, 기억을 소중히 기록하고 디저트를 통해</p><p id="splitR">다시 기억을 떠올릴 수 있는 디저트 브랜드입니다.</p></div>
+  <div class="nar" id="nar">
+    <div class="cube3" id="cube3">
+      <p class="face"><span>기억을 맛으로 다시 경험 할 수 있다면 어떨까요?<br>How would it be, if you can taste Memory?</span></p>
+      <p class="face"><span>우리는 오래 기억하고 싶은 순간을 사진으로 담거나,<br>We capture moments<br>we want to remember in photographs,</span></p>
+      <p class="face"><span>그날의 이야기와 감정을 글로 남기며 기억을 간직합니다.<br>or preserve them in words,<br>holding on to the stories and feelings.</span></p>
+      <p class="face"><span>어떤 기억은 향과 맛으로 더 선명하게 되살아납니다.<br>Some memories come back more vividly through<br>scent and taste.</span></p>
+      <p class="face f13"><span><span class="ln"><span class="li">만약 음식의 맛을 정확하게 구현할 수 있는 기술이 등장한다면,</span></span><span class="ln"><span class="li tw-skip" id="nar13b">미래에는 맛으로 기억을 기록할 수 있을까요?</span></span></span></p>
+      <p class="face"><span>우리 멜릭은 내 감정과, 기억을 기록하고,<br>이것을 디저트로 먹는 브랜드입니다.</span></p>
+    </div>
+  </div>
+</div>
+<!-- 17: 고르기 화면 (16 로고 다음) — 게임 선택 창처럼 큐브 두 개 -->
+<section class="menu" id="menu" aria-label="어디로 갈까요">
+  <canvas id="menuCv"></canvas>
+  <p class="menu-q" id="menuQ"></p>
+  <a class="menu-lab" id="mLab0" href="#" data-k="0"><b>Brand Story</b><i class="arr" aria-hidden="true">→</i></a>
+  <a class="menu-lab" id="mLab1" href="#" data-k="1"><b>Brand Visual</b><i class="arr" aria-hidden="true">→</i></a>
+</section>
+<div class="grain" id="grain" aria-hidden="true"></div>
+<div class="grain grain-full" id="grain2" aria-hidden="true"></div>
+<!-- 임시: 노이즈 조절 (나중에 지울 것) -->
+<div id="spacer"></div>
+<div class="click-hint" id="clickHint" aria-hidden="true"><span>Click the square</span></div>
+<div class="scroll-hint" id="scrollHint" aria-hidden="true"><i></i><span>scroll</span></div>
+<p class="hint" id="hint">R 키: 처음부터 다시 · T 키: 조절 패널</p>
+<aside class="tune" id="tune" hidden>
+  <header><b>모션 조절</b><button type="button" id="tuneClose" aria-label="닫기">×</button></header>
+  <div id="tuneRows"></div>
+  <footer>
+    <button type="button" id="tuneCopy">값 복사</button>
+    <button type="button" id="tuneRec">★ 추천값</button>
+    <button type="button" id="tuneReset">기본값</button>
+    <button type="button" id="tuneReplay">처음부터</button>
+  </footer>
+  <p class="tmsg" id="tuneMsg"></p>
+</aside>
+<button type="button" class="tuneBtn" id="tuneBtn">조절</button>
+
+<script>
+/* 공유 링크(claude.ai)에서는 보안 규칙 때문에 영상·이미지를 파일 경로로 바로 못 불러옴 →
+   같은 파일을 fetch로 받아 blob 주소로 바꿔 끼움. 내 컴퓨터에서 열 땐 실패해도 원래 경로 그대로 동작 */
+(() => {
+  const cache = new Map();
+  const toBlob = url => {
+    if (!cache.has(url)) cache.set(url, fetch(url).then(r => { if (!r.ok) throw 0; return r.blob(); }).then(b => URL.createObjectURL(b)));
+    return cache.get(url);
+  };
+  const swap = () => {
+    if (location.protocol === 'file:') return;
+    document.querySelectorAll('[poster^="assets/"]').forEach(el => toBlob(el.getAttribute('poster')).then(u => el.setAttribute('poster', u)).catch(() => {}));
+    document.querySelectorAll('[src^="assets/"]').forEach(el => toBlob(el.getAttribute('src')).then(u => {
+      const playing = el.tagName === 'VIDEO' && !el.paused, t = el.currentTime || 0;
+      el.setAttribute('src', u);
+      if (el.tagName === 'VIDEO') { el.load(); try { el.currentTime = t; } catch {} if (playing || el.autoplay) el.play().catch(() => {}); }
+    }).catch(() => {}));
+    document.querySelectorAll('[style*="assets/"]').forEach(el => {
+      const m = el.getAttribute('style').match(/url\((['"]?)(assets\/[^'")]+)\1\)/);
+      if (m) toBlob(m[2]).then(u => { el.style.backgroundImage = `url("${u}")`; }).catch(() => {});
+    });
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', swap); else swap();
+})();
+</script>
+<script src="lib/patterns.js"></script>
+<script src="lib/introvox.js?v=2"></script>
+<script src="lib/menuvox.js?v=1"></script>
+<script src="lib/app2.js?v=108"></script>
+<script src="lib/typefx.js?v=2"></script>
+<script>{const vs=[...document.querySelectorAll('#bgv')];const play=()=>vs.forEach(v=>{v.muted=true;const p=v.play();p&&p.catch(()=>{})});play();addEventListener('pointerdown',play,{once:true});addEventListener('wheel',play,{once:true});}</script>
+<script>
+/* 전시·공유용: 첫 클릭 때 전체 화면으로 (claude.ai 링크 위쪽 안내 줄·브라우저 틀이 안 보이게). Esc로 나감 · F 키로 다시 전체 화면 */
+(() => {
+  const fs = () => { const d = document.documentElement, r = d.requestFullscreen || d.webkitRequestFullscreen; if (!document.fullscreenElement && !document.webkitFullscreenElement && r) { try { const p = r.call(d); p && p.catch && p.catch(() => {}); } catch (e) {} } };
+  addEventListener('pointerdown', fs, { capture: true });   // 12/12: 풀렸어도 다음 클릭에 다시 전체 화면 (예전엔 첫 클릭 한 번만)
+  addEventListener('message', e => { if (e.data && e.data.type === 'mellic:fs') fs(); });   // 위에 띄운 브랜드 스토리/비주얼을 클릭해도 다시 전체 화면
+  addEventListener('keydown', e => { if ((e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey) fs(); });
+})();
+</script>
+
+</body>
+</html>
